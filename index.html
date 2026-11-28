@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hujjat tahrirlovchi</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1b1e24;--mu:#6a7280;--ac:#2563eb;--bd:#dde1e7;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14161a;--card:#1e2128;--tx:#e8eaee;--mu:#9aa3b2;--ac:#6ea0ff;--bd:#323743;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#14161a;--card:#1e2128;--tx:#e8eaee;--mu:#9aa3b2;--ac:#6ea0ff;--bd:#323743;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:860px;margin:0 auto;padding:16px}
+h1{font-size:1.3rem;margin:0 0 4px}
+p.sub{color:var(--mu);margin:0 0 16px;font-size:.92rem}
+.drop{display:block;border:2px dashed var(--bd);border-radius:14px;padding:28px 16px;text-align:center;background:var(--card);cursor:pointer}
+.drop b{color:var(--ac)}
+input[type=file]{display:none}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:14px 0;position:sticky;top:env(safe-area-inset-top,0px);background:var(--bg);padding:8px 0;z-index:5}
+button{font:inherit;border:1px solid var(--bd);background:var(--card);color:var(--tx);padding:9px 14px;border-radius:10px;cursor:pointer}
+button.p{background:var(--ac);border-color:var(--ac);color:#fff}
+button.on{border-color:var(--ac);color:var(--ac)}
+.name{flex:1;min-width:120px;color:var(--mu);font-size:.9rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.blk{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:10px 12px;margin-bottom:12px}
+.blk h3{margin:0 0 8px;font-size:.85rem;color:var(--mu)}
+textarea{width:100%;box-sizing:border-box;font:inherit;color:var(--tx);background:transparent;border:0;border-bottom:1px solid var(--bd);padding:6px 2px;resize:none;overflow:hidden;display:block}
+textarea:focus{outline:0;border-color:var(--ac)}
+textarea.big{min-height:60vh;border:1px solid var(--bd);border-radius:10px;padding:10px;overflow:auto}
+.sheet{overflow-x:auto;background:var(--card);border:1px solid var(--bd);border-radius:12px}
+table{border-collapse:collapse;min-width:100%}
+td,th{border:1px solid var(--bd);padding:6px 8px;min-width:70px;white-space:pre-wrap}
+th{background:var(--bg);color:var(--mu);font-weight:500;font-size:.8rem;position:sticky;top:0}
+#msg{color:var(--mu);font-size:.9rem;margin:8px 0}
+</style>
+</head>
+<body>
+<main>
+<h1>Hujjat tahrirlovchi</h1>
+<p class="sub">Word, Excel, PowerPoint, CSV va matn fayllarini oching, tahrirlang va saqlang. Reklamasiz va internetsiz ishlaydi.</p>
+<label class="drop" id="drop"><input type="file" id="f" accept=".docx,.pptx,.xlsx,.xls,.csv,.txt,.md"><b>Fayl tanlash</b><br><span style="color:var(--mu);font-size:.9rem">.docx · .pptx · .xlsx · .csv · .txt</span></label>
+<div class="bar" id="bar" hidden><span class="name" id="nm"></span><span id="tabs"></span><button class="p" id="save">Saqlash</button></div>
+<div id="msg"></div>
+<div id="view"></div>
+</main>
+<script src="jszip.min.js"></script>
+<script src="xlsx.full.min.js"></script>
+<script>
+var $=function(i){return document.getElementById(i)};
+var st={name:"",ext:"",zip:null,parts:[],wb:null,sheet:null,text:""};
+function msg(t){$("msg").textContent=t||""}
+function grow(t){t.style.height="auto";t.style.height=t.scrollHeight+"px"}
+
+$("f").addEventListener("change",async function(e){
+  var file=e.target.files[0]; if(!file)return;
+  st={name:file.name,ext:file.name.split(".").pop().toLowerCase(),zip:null,parts:[],wb:null,sheet:null,text:""};
+  msg("Ochilmoqda…"); $("view").innerHTML="";
+  try{
+    var buf=await file.arrayBuffer();
+    if(st.ext==="docx"||st.ext==="pptx") await openZip(buf);
+    else if(["xlsx","xls","csv"].indexOf(st.ext)>=0) openSheet(buf);
+    else openText(new TextDecoder().decode(buf));
+    $("bar").hidden=false; $("nm").textContent=file.name; msg("");
+  }catch(err){msg("Faylni ochib bo’lmadi: "+err.message)}
+});
+
+/* ---------- DOCX / PPTX ---------- */
+async function openZip(buf){
+  st.zip=await JSZip.loadAsync(buf);
+  var paths=Object.keys(st.zip.files).filter(function(p){
+    return st.ext==="docx" ? p==="word/document.xml" : /^ppt\/slides\/slide\d+\.xml$/.test(p);
+  }).sort(function(a,b){return (parseInt(a.replace(/\D/g,""))||0)-(parseInt(b.replace(/\D/g,""))||0)});
+  var v=$("view");
+  for(var i=0;i<paths.length;i++){
+    var xml=await st.zip.file(paths[i]).async("string");
+    var doc=new DOMParser().parseFromString(xml,"application/xml");
+    var paras=[].slice.call(doc.getElementsByTagName("*")).filter(function(n){return n.localName==="p"&&(n.namespaceURI||"").indexOf("wordprocessingml")+(n.namespaceURI||"").indexOf("drawingml")>-2});
+    var part={path:paths[i],doc:doc,items:[]};
+    var box=document.createElement("div"); box.className="blk";
+    if(st.ext==="pptx"){var h=document.createElement("h3");h.textContent="Slayd "+(i+1);box.appendChild(h)}
+    paras.forEach(function(p){
+      var ts=[].slice.call(p.getElementsByTagName("*")).filter(function(n){return n.localName==="t"});
+      var txt=ts.map(function(t){return t.textContent}).join("");
+      if(!ts.length||!txt.trim())return;
+      var ta=document.createElement("textarea"); ta.rows=1; ta.value=txt;
+      ta.addEventListener("input",function(){grow(ta)});
+      box.appendChild(ta); part.items.push({ts:ts,orig:txt,ta:ta});
+    });
+    if(part.items.length){v.appendChild(box);part.items.forEach(function(it){grow(it.ta)})}
+    st.parts.push(part);
+  }
+  if(!v.children.length)msg("Fayldan matn topilmadi.");
+  else if(st.ext==="docx")msg("Matn tahrirlanadi, shrift va dizayn saqlanib qoladi. Rasm va jadvallar o’zgarmaydi.");
+}
+async function saveZip(){
+  st.parts.forEach(function(part){
+    part.items.forEach(function(it){
+      var nv=it.ta.value.replace(/\s*\n\s*/g," ");
+      if(nv===it.orig)return;
+      it.ts.forEach(function(t,k){t.textContent=k===0?nv:"";if(k===0)t.setAttributeNS("http://www.w3.org/XML/1998/namespace","xml:space","preserve")});
+    });
+    st.zip.file(part.path,new XMLSerializer().serializeToString(part.doc));
+  });
+  return st.zip.generateAsync({type:"uint8array",compression:"DEFLATE"});
+}
+
+/* ---------- XLSX / CSV ---------- */
+function openSheet(buf){
+  st.wb=XLSX.read(buf,{type:"array"});
+  st.sheet=st.wb.SheetNames[0]; renderSheet();
+}
+function renderSheet(){
+  var tabs=$("tabs"); tabs.innerHTML="";
+  st.wb.SheetNames.forEach(function(n){
+    var b=document.createElement("button"); b.textContent=n; b.className=n===st.sheet?"on":"";
+    b.onclick=function(){syncSheet();st.sheet=n;renderSheet()}; tabs.appendChild(b);
+  });
+  var ws=st.wb.Sheets[st.sheet]; var v=$("view"); v.innerHTML="";
+  var ref=ws["!ref"]||"A1:C10"; var r=XLSX.utils.decode_range(ref);
+  var maxR=Math.min(r.e.r,r.s.r+499), maxC=Math.min(r.e.c,r.s.c+49);
+  var html="<div class='sheet'><table><tr><th></th>";
+  for(var c=r.s.c;c<=maxC;c++)html+="<th>"+XLSX.utils.encode_col(c)+"</th>";
+  html+="</tr>";
+  for(var i=r.s.r;i<=maxR;i++){
+    html+="<tr><th>"+(i+1)+"</th>";
+    for(var j=r.s.c;j<=maxC;j++){
+      var a=XLSX.utils.encode_cell({r:i,c:j}), cell=ws[a];
+      var val=cell?(cell.w!==undefined?cell.w:cell.v):"";
+      html+="<td contenteditable='true' data-a='"+a+"' data-o='"+esc(String(val))+"'>"+esc(String(val))+"</td>";
+    }
+    html+="</tr>";
+  }
+  v.innerHTML=html+"</table></div>";
+  if(r.e.r>maxR||r.e.c>maxC)msg("Katta jadval: faqat dastlabki 500 qator va 50 ustun ko’rsatilmoqda.");
+}
+function esc(s){return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;")}
+function syncSheet(){
+  var ws=st.wb.Sheets[st.sheet];
+  [].forEach.call(document.querySelectorAll("td[data-a]"),function(td){
+    var nv=td.textContent;
+    if(nv===td.getAttribute("data-o"))return;
+    var a=td.getAttribute("data-a");
+    if(nv===""){delete ws[a]}
+    else if(!isNaN(Number(nv))&&nv.trim()!==""){ws[a]={t:"n",v:Number(nv)}}
+    else ws[a]={t:"s",v:nv};
+    td.setAttribute("data-o",nv);
+    var rg=XLSX.utils.decode_cell(a), cur=XLSX.utils.decode_range(ws["!ref"]||"A1:A1");
+    if(rg.r>cur.e.r)cur.e.r=rg.r; if(rg.c>cur.e.c)cur.e.c=rg.c; ws["!ref"]=XLSX.utils.encode_range(cur);
+  });
+}
+function saveSheet(){
+  syncSheet();
+  var isCsv=st.ext==="csv";
+  if(isCsv)return {data:new TextEncoder().encode(XLSX.utils.sheet_to_csv(st.wb.Sheets[st.sheet])),ext:"csv"};
+  return {data:new Uint8Array(XLSX.write(st.wb,{type:"array",bookType:"xlsx"})),ext:"xlsx"};
+}
+
+/* ---------- TXT / MD ---------- */
+function openText(t){
+  var ta=document.createElement("textarea"); ta.className="big"; ta.value=t; ta.id="big";
+  $("view").appendChild(ta);
+}
+
+/* ---------- SAQLASH ---------- */
+function toB64(u8){var s="",n=0x8000;for(var i=0;i<u8.length;i+=n)s+=String.fromCharCode.apply(null,u8.subarray(i,i+n));return btoa(s)}
+async function deliver(data,filename){
+  var C=window.Capacitor;
+  if(!(C&&C.isNativePlatform&&C.isNativePlatform())){
+    var a=document.createElement("a");a.href=URL.createObjectURL(new Blob([data]));a.download=filename;a.click();return "Yuklab olindi: "+filename;
+  }
+  var FS=C.registerPlugin("Filesystem"),Sh=C.registerPlugin("Share"),b64=toB64(data),saved=false;
+  try{await FS.writeFile({path:"Hujjatlar/"+filename,data:b64,directory:"DOCUMENTS",recursive:true});saved=true}catch(e){}
+  try{
+    var r=await FS.writeFile({path:filename,data:b64,directory:"CACHE"});
+    await Sh.share({title:filename,files:[r.uri]});
+  }catch(e){if(!saved)throw e}
+  return saved?"Saqlandi: Documents/Hujjatlar/"+filename:"Fayl ulashish oynasi orqali yuborildi: "+filename;
+}
+$("save").addEventListener("click",async function(){
+  try{
+    var data,ext=st.ext,base=st.name.replace(/\.[^.]+$/,"");
+    if(st.zip)data=await saveZip();
+    else if(st.wb){var r=saveSheet();data=r.data;ext=r.ext}
+    else{data=new TextEncoder().encode($("big").value);ext=st.ext==="md"?"md":"txt"}
+    msg(await deliver(data,base+"-tahrir."+ext));
+  }catch(err){msg("Saqlab bo’lmadi: "+((err&&err.message)||err))}
+});
+</script>
+</body>
+</html>
